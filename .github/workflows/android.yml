@@ -85,14 +85,32 @@ jobs:
           key: ccache-android-${{ github.run_id }}
 
       # Android only installs an update when it's signed with the same key as the installed app.
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: signing-key
         with:
-          path: ~/.android/debug.keystore
-          key: debug-keystore
+          path: signing-key
+          key: signing-key
+
+      - name: Create the signing key
+        if: steps.signing-key.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p signing-key
+          keytool -genkeypair -keystore signing-key/debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10950
+
+      # Saved right away and not at the end, so a failing build can't lose it.
+      - uses: actions/cache/save@v4
+        if: steps.signing-key.outputs.cache-hit != 'true'
+        with:
+          path: signing-key
+          key: signing-key
 
       - name: Package the APK
         run: |
           set -euxo pipefail
+          # Where the Android build tools look for the key, by default it depends on the machine.
+          export ANDROID_USER_HOME="$GITHUB_WORKSPACE/signing-key"
           BUILD=$(ls -d build_android*)
           ninja -C "$BUILD" gradle_assemble
           mkdir out
@@ -111,6 +129,9 @@ jobs:
           set -euxo pipefail
           TOOLS="$ANDROID_HOME/build-tools/36.0.0"
           "$TOOLS/apksigner" verify --print-certs out/*.apk
+          KEY=$(keytool -exportcert -keystore signing-key/debug.keystore -storepass android \
+            -alias androiddebugkey 2>/dev/null | sha256sum | cut -d" " -f1)
+          "$TOOLS/apksigner" verify --print-certs out/*.apk | grep "$KEY"
           "$TOOLS/aapt2" dump badging out/*.apk | grep -E "^package|dkVersion|native-code|launchable"
 
       # A draft is only visible to people with write access to this repository.
