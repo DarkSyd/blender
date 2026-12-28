@@ -52,10 +52,11 @@ public class BlenderActivity extends SDLActivity {
         /* Utility hook to pass command-line start-up arguments via ADB.
          *
          * Usage example:
+         *   adb shell setprop debug.blender.args 1
          *   adb shell am start -n org.blender.blender/.BlenderActivity --es args '"--debug-gpu --log ghost.*,gpu.* --log-level debug"'
          *
-         * TODO: Disable for non-debug builds, as otherwise this could lead to injection (any other app can launch
-         *       the Blender activity with a --python-expr)
+         * Any app can launch this activity, and Blender runs with access to all files. Arguments such as
+         * --python-expr must therefore be unlocked with the system property, which apps can't set.
          */
 
         /* NOTE: naively whitespace-split, quoting (as in --python-expr "something space something") is not supported. */
@@ -63,7 +64,10 @@ public class BlenderActivity extends SDLActivity {
         Intent intent = getIntent();
 
         String extraArguments = intent.getStringExtra("args");
-        if (extraArguments != null && !extraArguments.trim().isEmpty()) {
+        if (extraArguments != null && !"1".equals(systemProperty("debug.blender.args"))) {
+            Log.w(LOG_TAG, "Ignoring start-up arguments, debug.blender.args is not set");
+        }
+        else if (extraArguments != null && !extraArguments.trim().isEmpty()) {
             Collections.addAll(arguments, extraArguments.trim().split("\\s+"));
         }
 
@@ -153,22 +157,30 @@ public class BlenderActivity extends SDLActivity {
         return (file.isFile() && file.canRead()) ? file.getAbsolutePath() : null;
     }
 
+    /* Value of an Android system property, empty when it isn't set. */
+    private static String systemProperty(String name) {
+        try {
+            String value = (String) Class.forName("android.os.SystemProperties")
+                .getMethod("get", String.class).invoke(null, name);
+            return value != null ? value : "";
+        }
+        catch (Exception e) {
+            return "";
+        }
+    }
+
     private int renderScaleDivisor = 1;
 
     /* Devices under 6GB cannot hold full-resolution targets next to the rest of the system.
      * Override with `adb shell setprop debug.blender.renderdiv N` (1..4). */
     private int computeRenderScaleDivisor() {
         try {
-            String value = (String) Class.forName("android.os.SystemProperties")
-                .getMethod("get", String.class).invoke(null, "debug.blender.renderdiv");
-            if (value != null && !value.isEmpty()) {
-                int v = Integer.parseInt(value.trim());
-                if (v >= 1 && v <= 4) {
-                    return v;
-                }
+            int v = Integer.parseInt(systemProperty("debug.blender.renderdiv").trim());
+            if (v >= 1 && v <= 4) {
+                return v;
             }
         }
-        catch (Exception e) {
+        catch (NumberFormatException e) {
             /* No override available, use the memory based default. */
         }
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
