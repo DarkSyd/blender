@@ -25,7 +25,8 @@ android {
         // minSdk corresponds to the CMake ANDROID_PLATOFRM, defined in platform_android_toolchain.cmake
         // targetSdk sets the application runtime behavior, set to the latest Android version we have
         // tested against.
-        minSdkVersion = project.property('blenderMinSdk').toInteger()
+        // The libraries support older versions, but this fork is only offered for Android 15 and up.
+        minSdkVersion = Math.max(35, project.property('blenderMinSdk').toInteger())
         targetSdkVersion = 36
 
         ndk {
