@@ -1,0 +1,100 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [fold-fixes]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache/CodeQL /usr/local/lib/android/sdk/ndk
+          df -h /
+
+      - uses: actions/checkout@v4
+        with:
+          path: blender
+          lfs: false
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache git-lfs patchelf gcc-14 g++-14
+          git lfs install --skip-repo
+          git config --global credential.https://projects.blender.org.helper \
+            '!f() { echo username=; echo password=; }; f'
+
+      - name: Fetch assets and prebuilt libraries from Blender
+        run: |
+          set -euxo pipefail
+          cd blender
+          git config lfs.url https://projects.blender.org/blender/blender.git/info/lfs
+          git lfs pull
+          for name in android_arm64 linux_x64; do
+            sha=$(git rev-parse "HEAD:lib/$name")
+            rm -rf "lib/$name"
+            git init -q "lib/$name"
+            git -C "lib/$name" remote add origin "https://projects.blender.org/blender/lib-$name.git"
+            git -C "lib/$name" fetch -q --depth 1 origin "$sha"
+            git -C "lib/$name" checkout -q FETCH_HEAD
+          done
+          du -sh lib/*
+          df -h /
+
+      # The prebuilt libraries need the standard library of NDK r30.
+      - name: Install Android NDK and SDK
+        run: |
+          set -euxo pipefail
+          curl -fsSLo "$RUNNER_TEMP/ndk.zip" https://dl.google.com/android/repository/android-ndk-r30-linux.zip
+          mkdir -p "$ANDROID_HOME/ndk"
+          unzip -q "$RUNNER_TEMP/ndk.zip" -d "$ANDROID_HOME/ndk"
+          rm "$RUNNER_TEMP/ndk.zip"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/android-ndk-r30" >> "$GITHUB_ENV"
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-android-${{ github.run_id }}
+          restore-keys: ccache-android-
+
+      - name: Build Blender
+        run: |
+          ccache --max-size 5G
+          cd blender
+          make android release ninja ccache \
+            BUILD_CMAKE_ARGS="-DHOST_C_COMPILER=gcc-14 -DHOST_CXX_COMPILER=g++-14"
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: ~/.cache/ccache
+          key: ccache-android-${{ github.run_id }}
+
+      - name: Package the APK
+        run: |
+          set -euxo pipefail
+          BUILD=$(ls -d build_android*)
+          ninja -C "$BUILD" gradle_assemble
+          mkdir out
+          cp "$BUILD"/gradle/app/build/outputs/apk/release/app-release.apk out/blender-5.3-fold.apk
+          sha256sum out/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blender-5.3-fold-apk
+          path: out/*.apk
+          if-no-files-found: error
+          compression-level: 0
