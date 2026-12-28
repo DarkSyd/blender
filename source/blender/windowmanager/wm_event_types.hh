@@ -341,8 +341,17 @@ enum wmEventType : int16_t {
   TOUCH_THREE_FINGER_TAP = 0x0201, /* 513 */
   TOUCH_FOUR_FINGER_TAP = 0x0202,  /* 514 */
 
+  TOUCH_THREE_FINGER_SWIPE_LEFT = 0x0203, /* 515 */
+  TOUCH_THREE_FINGER_SWIPE_RIGHT = 0x0204, /* 516 */
+  TOUCH_THREE_FINGER_SWIPE_UP = 0x0205, /* 517 */
+  TOUCH_THREE_FINGER_SWIPE_DOWN = 0x0206, /* 518 */
+  TOUCH_FOUR_FINGER_SWIPE_LEFT = 0x0207, /* 519 */
+  TOUCH_FOUR_FINGER_SWIPE_RIGHT = 0x0208, /* 520 */
+  TOUCH_FOUR_FINGER_SWIPE_UP = 0x0209, /* 521 */
+  TOUCH_FOUR_FINGER_SWIPE_DOWN = 0x020a, /* 522 */
+
 /* Maximum touch value (inclusive). */
-#define _EVT_TOUCH_MAX 0x0202 /* 514 */
+#define _EVT_TOUCH_MAX 0x020a /* 522 */
 
   /* ********** End of Input devices. ********** */
 
@@ -403,7 +412,7 @@ enum wmEventType : int16_t {
 /** Test whether the event is timer event. */
 #define ISTIMER(event_type) ((event_type) >= TIMER && (event_type) <= _TIMER_MAX)
 
-/** Test whether the event is a touch tap. */
+/** Test whether the event is a touch tap or swipe. */
 #define ISTOUCH_TAP(event_type) ((event_type) >= _EVT_TOUCH_MIN && (event_type) <= _EVT_TOUCH_MAX)
 
 /** Test whether the event is a key on the keyboard (including modifier keys). */

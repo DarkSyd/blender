@@ -31,6 +31,7 @@
 #include "GHOST_EventTouch.hh"
 #include "GHOST_EventTrackpad.hh"
 #include "GHOST_EventWheel.hh"
+#include "GHOST_utildefines.hh"
 
 GHOST_SystemSDL::GHOST_SystemSDL() : GHOST_System()
 {
@@ -659,6 +660,8 @@ void GHOST_SystemSDL::processTouchEvent(const SDL_TouchFingerEvent &sdl_sub_evt)
    * pixels at Android's 288 DPI. */
   constexpr float drag_threshold_points = 5.0f;
   constexpr uint64_t multi_finger_tap_timeout_ms = 500;
+  /** The fingers of one hand never land at exactly the same time. */
+  constexpr uint64_t multi_finger_landing_ms = 200;
   const float drag_threshold = std::max(
       drag_threshold_points,
       drag_threshold_points * static_cast<GHOST_IWindow *>(window)->getDPIHint() / 96.0f);
@@ -732,6 +735,42 @@ void GHOST_SystemSDL::processTouchEvent(const SDL_TouchFingerEvent &sdl_sub_evt)
     }
     return true;
   };
+  auto multi_finger_swipe_type = [&]() {
+    /* Every finger has to move the same way: about a centimeter on average, and none may stay
+     * behind. This excludes pinching and twisting with more than two fingers. */
+    const float swipe_distance = 8.0f * drag_threshold;
+    float sum_x = 0.0f, sum_y = 0.0f;
+    for (const TouchPoint &touch : active_touches_) {
+      sum_x += (touch.x - touch.start_x) * width;
+      sum_y += (touch.y - touch.start_y) * height;
+    }
+    const bool is_horizontal = std::abs(sum_x) > std::abs(sum_y);
+    const float along = is_horizontal ? sum_x : sum_y;
+    const float across = is_horizontal ? sum_y : sum_x;
+    if (std::abs(along) < swipe_distance * active_touches_.size() ||
+        std::abs(along) < 1.5f * std::abs(across))
+    {
+      return GHOST_kEventUnknown;
+    }
+    for (const TouchPoint &touch : active_touches_) {
+      const float delta = is_horizontal ? (touch.x - touch.start_x) * width :
+                                          (touch.y - touch.start_y) * height;
+      if (delta * (along > 0.0f ? 1.0f : -1.0f) < 0.5f * swipe_distance) {
+        return GHOST_kEventUnknown;
+      }
+    }
+    const bool is_positive = along > 0.0f;
+    if (active_touches_.size() == 3) {
+      return is_horizontal ? (is_positive ? GHOST_kEventThreeFingerSwipeRight :
+                                            GHOST_kEventThreeFingerSwipeLeft) :
+                             (is_positive ? GHOST_kEventThreeFingerSwipeDown :
+                                            GHOST_kEventThreeFingerSwipeUp);
+    }
+    return is_horizontal ? (is_positive ? GHOST_kEventFourFingerSwipeRight :
+                                          GHOST_kEventFourFingerSwipeLeft) :
+                           (is_positive ? GHOST_kEventFourFingerSwipeDown :
+                                          GHOST_kEventFourFingerSwipeUp);
+  };
   auto suppress_touch_gesture = [&]() {
     if (touch_gesture_mode_ != TouchGestureMode::Suppressed) {
       pushEvent(std::make_unique<GHOST_Event>(event_ms, GHOST_kEventCursorHoverClear, window));
@@ -756,6 +795,21 @@ void GHOST_SystemSDL::processTouchEvent(const SDL_TouchFingerEvent &sdl_sub_evt)
       touch_start_x_ = touch_previous_x_ = sdl_sub_evt.x;
       touch_start_y_ = touch_previous_y_ = sdl_sub_evt.y;
       set_cursor(sdl_sub_evt.x, sdl_sub_evt.y);
+    }
+    else if (ELEM(active_touches_.size(), 3, 4) && same_device_and_window &&
+             ELEM(previous_gesture_mode,
+                  TouchGestureMode::OneFingerDrag,
+                  TouchGestureMode::TwoFingerNavigation,
+                  TouchGestureMode::MultiFingerSwipe) &&
+             event_ms - multi_finger_tap_start_time_ms_ <= multi_finger_landing_ms)
+    {
+      /* The first fingers already moved before the last one landed. Only right after the start, so
+       * that an extra finger can't turn panning or zooming into a swipe. */
+      if (previous_gesture_mode == TouchGestureMode::OneFingerDrag) {
+        push_touch_button(GHOST_kEventButtonUp, true);
+      }
+      touch_gesture_mode_ = TouchGestureMode::MultiFingerSwipe;
+      multi_finger_tap_count_ = uint8_t(active_touches_.size());
     }
     else if (previous_gesture_mode == TouchGestureMode::MultiFingerTapPending) {
       /* Replacing an already released finger does not extend the same tap. */
@@ -837,10 +891,25 @@ void GHOST_SystemSDL::processTouchEvent(const SDL_TouchFingerEvent &sdl_sub_evt)
       if (multi_finger_tap_count_ == 2 && active_touches_.size() == 2) {
         touch_gesture_mode_ = TouchGestureMode::TwoFingerNavigation;
       }
+      else if (multi_finger_tap_count_ >= 3 && active_touches_.size() == multi_finger_tap_count_) {
+        touch_gesture_mode_ = TouchGestureMode::MultiFingerSwipe;
+      }
       else {
         suppress_touch_gesture();
         return;
       }
+    }
+
+    if (touch_gesture_mode_ == TouchGestureMode::MultiFingerSwipe) {
+      const GHOST_TEventType swipe_type = multi_finger_swipe_type();
+      if (swipe_type != GHOST_kEventUnknown) {
+        set_cursor(touch_start_x_, touch_start_y_);
+        push_cursor();
+        pushEvent(std::make_unique<GHOST_Event>(event_ms, swipe_type, window));
+        /* One action per swipe, until all fingers are lifted. */
+        suppress_touch_gesture();
+      }
+      return;
     }
 
     if (touch_gesture_mode_ == TouchGestureMode::OneFingerDrag ||
@@ -948,6 +1017,10 @@ void GHOST_SystemSDL::processTouchEvent(const SDL_TouchFingerEvent &sdl_sub_evt)
     else {
       suppress_touch_gesture();
     }
+  }
+
+  if (touch_gesture_mode_ == TouchGestureMode::MultiFingerSwipe) {
+    suppress_touch_gesture();
   }
 
   if (touch_gesture_mode_ == TouchGestureMode::TapPending && active_touches_.size() == 1) {

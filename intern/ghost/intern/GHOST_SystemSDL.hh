@@ -110,6 +110,8 @@ class GHOST_SystemSDL : public GHOST_System {
     None,
     TapPending,
     MultiFingerTapPending,
+    /** Three or four fingers that moved, it's a swipe once they went far enough together. */
+    MultiFingerSwipe,
     /** Emit mouse events and trackpad-style motion for Blender to choose between. */
     OneFingerDrag,
     /** Continue with trackpad-style motion only after one finger of a two-finger gesture lifts. */

@@ -346,6 +346,14 @@ enum GHOST_TEventType {
   GHOST_kEventTwoFingerTap,
   GHOST_kEventThreeFingerTap,
   GHOST_kEventFourFingerTap,
+  GHOST_kEventThreeFingerSwipeLeft,
+  GHOST_kEventThreeFingerSwipeRight,
+  GHOST_kEventThreeFingerSwipeUp,
+  GHOST_kEventThreeFingerSwipeDown,
+  GHOST_kEventFourFingerSwipeLeft,
+  GHOST_kEventFourFingerSwipeRight,
+  GHOST_kEventFourFingerSwipeUp,
+  GHOST_kEventFourFingerSwipeDown,
 
   /** Clear pointer hover without changing the cursor position. */
   GHOST_kEventCursorHoverClear,

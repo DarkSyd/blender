@@ -6621,6 +6621,20 @@ void wm_event_add_ghostevent(wmWindowManager *wm,
       event.val = KM_PRESS;
       wm_event_add_intern(win, &event);
       break;
+    case GHOST_kEventThreeFingerSwipeLeft:
+    case GHOST_kEventThreeFingerSwipeRight:
+    case GHOST_kEventThreeFingerSwipeUp:
+    case GHOST_kEventThreeFingerSwipeDown:
+    case GHOST_kEventFourFingerSwipeLeft:
+    case GHOST_kEventFourFingerSwipeRight:
+    case GHOST_kEventFourFingerSwipeUp:
+    case GHOST_kEventFourFingerSwipeDown:
+      /* Both enums use the same order. */
+      event.type = wmEventType(TOUCH_THREE_FINGER_SWIPE_LEFT +
+                               (type - GHOST_kEventThreeFingerSwipeLeft));
+      event.val = KM_PRESS;
+      wm_event_add_intern(win, &event);
+      break;
     /* Mouse button. */
     case GHOST_kEventButtonDown:
     case GHOST_kEventButtonUp: {

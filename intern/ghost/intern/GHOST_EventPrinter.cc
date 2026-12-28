@@ -91,6 +91,14 @@ bool GHOST_EventPrinter::processEvent(const GHOST_IEvent *event)
       CASE_TYPE(GHOST_kEventTwoFingerTap);
       CASE_TYPE(GHOST_kEventThreeFingerTap);
       CASE_TYPE(GHOST_kEventFourFingerTap);
+      CASE_TYPE(GHOST_kEventThreeFingerSwipeLeft);
+      CASE_TYPE(GHOST_kEventThreeFingerSwipeRight);
+      CASE_TYPE(GHOST_kEventThreeFingerSwipeUp);
+      CASE_TYPE(GHOST_kEventThreeFingerSwipeDown);
+      CASE_TYPE(GHOST_kEventFourFingerSwipeLeft);
+      CASE_TYPE(GHOST_kEventFourFingerSwipeRight);
+      CASE_TYPE(GHOST_kEventFourFingerSwipeUp);
+      CASE_TYPE(GHOST_kEventFourFingerSwipeDown);
       CASE_TYPE(GHOST_kEventCursorHoverClear);
       CASE_TYPE(GHOST_kEventTouch);
 
