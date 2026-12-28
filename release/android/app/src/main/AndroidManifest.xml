@@ -49,6 +49,13 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
 
+            <!-- Models sent by other apps, imported into the open file. -->
+            <intent-filter>
+                <action android:name="org.blender.blender.action.IMPORT_MODEL"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content" android:mimeType="*/*"/>
+            </intent-filter>
+
             <!-- Open a .blend file from an Android file browser, using both the .blend and generic binary MIME types. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>

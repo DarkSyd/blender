@@ -1,12 +1,14 @@
 package org.blender.blender;
 
 import android.app.ActivityManager;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.res.AssetManager;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
@@ -23,7 +25,9 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLSurface;
@@ -157,6 +161,71 @@ public class BlenderActivity extends SDLActivity {
         return (file.isFile() && file.canRead()) ? file.getAbsolutePath() : null;
     }
 
+    /* Models sent by other apps, as the intent data and/or clip data (for multiple files). Stored in the
+     * inbox folder, from where `scripts/startup/bl_android_model_exchange.py` imports them. */
+    private static final String ACTION_IMPORT_MODEL = "org.blender.blender.action.IMPORT_MODEL";
+
+    private File inboxDir() {
+        return new File(getFilesDir(), "inbox");
+    }
+
+    private void receiveModels(Intent intent) {
+        if (intent == null || !ACTION_IMPORT_MODEL.equals(intent.getAction())
+            || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0)
+        {
+            return;
+        }
+        Set<Uri> uris = new LinkedHashSet<>();
+        if (intent.getData() != null) {
+            uris.add(intent.getData());
+        }
+        ClipData clip = intent.getClipData();
+        for (int i = 0; clip != null && i < clip.getItemCount(); i++) {
+            if (clip.getItemAt(i).getUri() != null) {
+                uris.add(clip.getItemAt(i).getUri());
+            }
+        }
+        for (Uri uri : uris) {
+            /* Only content URIs, others would be read with Blender's file access instead of the sender's. */
+            if (!"content".equals(uri.getScheme())) {
+                Log.w(LOG_TAG, "Ignoring model that isn't a content URI: " + uri);
+                continue;
+            }
+            try {
+                receiveModel(uri);
+            }
+            catch (IOException | RuntimeException e) {
+                Log.e(LOG_TAG, "Failed to receive model " + uri, e);
+            }
+        }
+    }
+
+    private void receiveModel(Uri uri) throws IOException {
+        String name = null;
+        try (Cursor cursor = getContentResolver().query(
+                 uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                name = cursor.getString(0);
+            }
+        }
+        if (name == null) {
+            name = uri.getLastPathSegment();
+        }
+        /* The name comes from another app, never let it point outside of the inbox. */
+        name = new File(name != null ? name : "model.stl").getName();
+
+        File partial = new File(inboxDir(), name + ".part");
+        Files.createDirectories(inboxDir().toPath());
+        try (InputStream source = getContentResolver().openInputStream(uri)) {
+            if (source == null) {
+                throw new IOException("Failed to open " + uri);
+            }
+            Files.copy(source, partial.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+        /* Renamed when complete, as Blender may be polling the inbox already. */
+        Files.move(partial.toPath(), new File(inboxDir(), name).toPath(), StandardCopyOption.REPLACE_EXISTING);
+    }
+
     /* Value of an Android system property, empty when it isn't set. */
     private static String systemProperty(String name) {
         try {
@@ -196,6 +265,7 @@ public class BlenderActivity extends SDLActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        receiveModels(intent);
         String blendFile = blendFileFromIntent(intent);
         if (blendFile != null) {
             SDLActivity.onNativeDropFile(blendFile);
@@ -329,6 +399,7 @@ public class BlenderActivity extends SDLActivity {
             homeDir.mkdir();
             Os.setenv("HOME", homeDir.getAbsolutePath(), true);
             Os.setenv("TMPDIR", getCacheDir().getAbsolutePath(), true);
+            Os.setenv("BLENDER_ANDROID_INBOX", inboxDir().getAbsolutePath(), true);
 
             /* GHOST scales its DPI hint by this so the UI keeps its physical size. */
             renderScaleDivisor = computeRenderScaleDivisor();
@@ -341,6 +412,7 @@ public class BlenderActivity extends SDLActivity {
         /* SDLActivity.onCreate() forwards any intent data path as a drop event, which for content URIs
          * is not a file path. The file is opened through the arguments instead. */
         startupBlendFile = blendFileFromIntent(getIntent());
+        receiveModels(getIntent());
         if (getIntent() != null && getIntent().getData() != null) {
             setIntent(new Intent(getIntent()).setData(null));
         }
