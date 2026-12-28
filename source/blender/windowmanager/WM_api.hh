@@ -2242,7 +2242,11 @@ void WM_virtual_keyboard_toggle(wmWindowManager *wm, wmWindow *win);
  * stays valid until #WM_virtual_keyboard_text_edit_end.
  */
 void WM_virtual_keyboard_text_edit_begin(const wmWindow *win, const char *const *string);
-void WM_virtual_keyboard_text_edit_end(const wmWindow *win);
+/** Begin text editing, showing the keyboard until it ends when it isn't open already. */
+void WM_virtual_keyboard_text_edit_open(wmWindowManager *wm,
+                                        wmWindow *win,
+                                        const char *const *string);
+void WM_virtual_keyboard_text_edit_end(wmWindowManager *wm, wmWindow *win);
 /**
  * High level function to redraw windows.
  *

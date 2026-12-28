@@ -2,6 +2,8 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+import sys
+
 import bpy
 from bpy.types import (
     Header,
@@ -866,6 +868,28 @@ class VIEW3D_HT_header(Header):
         if object_mode == 'EDIT' and obj.type == 'GREASEPENCIL':
             draw_topbar_grease_pencil_layer_panel(context, layout)
 
+    @staticmethod
+    def draw_touch_buttons(layout, context):
+        """What the G, R, S and X keys do on a keyboard."""
+        if context.mode not in {'OBJECT', 'EDIT_MESH'}:
+            return
+        tool = context.workspace.tools.from_space_view3d_mode(context.mode, create=False)
+        row = layout.row(align=True)
+        for text, idname in (
+                ("Move", "builtin.move"),
+                ("Rotate", "builtin.rotate"),
+                ("Scale", "builtin.scale"),
+        ):
+            row.operator(
+                "wm.tool_set_by_id",
+                text=text,
+                depress=(tool is not None and tool.idname == idname),
+            ).name = idname
+        if context.mode == 'OBJECT':
+            row.operator("object.delete", text="Delete").use_global = False
+        else:
+            row.menu("VIEW3D_MT_edit_mesh_delete", text="Delete")
+
     def draw(self, context):
         layout = self.layout
 
@@ -902,6 +926,10 @@ class VIEW3D_HT_header(Header):
         del act_mode_item
 
         layout.template_header_3D_mode()
+
+        # CPython's marker for an Android build.
+        if hasattr(sys, "getandroidapilevel"):
+            self.draw_touch_buttons(layout, context)
 
         # Contains buttons like Mode, Pivot, Layer, Mesh Select Mode...
         if obj:

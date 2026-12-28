@@ -373,7 +373,11 @@ static wmOperatorStatus viewrotate_invoke(bContext *C, wmOperator *op, const wmE
 {
   if (event->type == MOUSEROTATE && (event->flag & WM_EVENT_TOUCH_TWO_FINGERS)) {
     RegionView3D *rv3d = CTX_wm_region_view3d(C);
-    if (rv3d->persp != RV3D_CAMOB || CTX_data_mode_enum(C) != CTX_MODE_PAINT_GREASE_PENCIL) {
+    /* Rolling a camera view is only useful to turn the canvas while drawing. */
+    if (rv3d->persp == RV3D_CAMOB && CTX_data_mode_enum(C) != CTX_MODE_PAINT_GREASE_PENCIL) {
+      return OPERATOR_CANCELLED;
+    }
+    if (RV3D_LOCK_FLAGS(rv3d) & RV3D_LOCK_ROTATION) {
       return OPERATOR_CANCELLED;
     }
 

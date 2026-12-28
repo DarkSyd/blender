@@ -716,6 +716,7 @@ void GHOST_SystemSDL::processTouchEvent(const SDL_TouchFingerEvent &sdl_sub_evt)
     const float distance_y = (active_touches_[1].y - active_touches_[0].y) * height;
     touch_previous_distance_ = std::sqrt(distance_x * distance_x + distance_y * distance_y);
     touch_previous_angle_ = std::atan2(distance_y, distance_x);
+    touch_is_twisting_ = false;
     set_cursor(touch_start_x_, touch_start_y_);
   };
   auto multi_finger_tap_is_valid = [&]() {
@@ -751,6 +752,7 @@ void GHOST_SystemSDL::processTouchEvent(const SDL_TouchFingerEvent &sdl_sub_evt)
 
     if (active_touches_.size() == 1) {
       touch_gesture_mode_ = TouchGestureMode::TapPending;
+      touch_down_time_ms_ = getMilliSeconds();
       touch_start_x_ = touch_previous_x_ = sdl_sub_evt.x;
       touch_start_y_ = touch_previous_y_ = sdl_sub_evt.y;
       set_cursor(sdl_sub_evt.x, sdl_sub_evt.y);
@@ -884,8 +886,15 @@ void GHOST_SystemSDL::processTouchEvent(const SDL_TouchFingerEvent &sdl_sub_evt)
       constexpr float rotation_scale = 5.0f * 180.0f / float(M_PI);
       const float angle = std::atan2(distance_y, distance_x);
       const float angle_delta = std::remainder(angle - touch_previous_angle_, float(2.0 * M_PI));
+      /* Fingers always turn a little while pinching, that must not roll the view. */
+      constexpr float twist_threshold = 12.0f * float(M_PI) / 180.0f;
+      if (!touch_is_twisting_ && std::abs(angle_delta) > twist_threshold) {
+        touch_is_twisting_ = true;
+        touch_previous_angle_ = angle;
+        return;
+      }
       const int32_t rotation_delta = int32_t(angle_delta * rotation_scale);
-      if (rotation_delta != 0) {
+      if (touch_is_twisting_ && rotation_delta != 0) {
         push_trackpad(GHOST_kTrackpadEventRotate, rotation_delta, 0, false, 2);
         /* Retain fractional rotation and wrap when crossing the -pi/pi boundary. */
         touch_previous_angle_ = std::remainder(
@@ -1001,6 +1010,58 @@ void GHOST_SystemSDL::processTouchEvent(const SDL_TouchFingerEvent &sdl_sub_evt)
   if (active_touches_.empty()) {
     reset_touch_state();
   }
+}
+
+bool GHOST_SystemSDL::processTouchLongPress()
+{
+  constexpr uint64_t long_press_ms = 500;
+  if (touch_gesture_mode_ != TouchGestureMode::TapPending || active_touches_.size() != 1 ||
+      getMilliSeconds() - touch_down_time_ms_ < long_press_ms)
+  {
+    return false;
+  }
+  SDL_Window *sdl_win = SDL_GetWindowFromID_fallback(primary_touch_window_id_);
+  GHOST_WindowSDL *window = findGhostWindow(sdl_win);
+  if (window == nullptr) {
+    return false;
+  }
+  /* A slow start of a drag isn't a hold. Leave it pending, it becomes a drag or a tap. */
+  int width, height;
+  SDL_GetWindowSize(sdl_win, &width, &height);
+  const TouchPoint &touch = active_touches_.front();
+  const float delta_x = (touch.x - touch.start_x) * width;
+  const float delta_y = (touch.y - touch.start_y) * height;
+  const float max_distance = std::max(
+      2.5f, 2.5f * static_cast<GHOST_IWindow *>(window)->getDPIHint() / 96.0f);
+  if (delta_x * delta_x + delta_y * delta_y > max_distance * max_distance) {
+    return false;
+  }
+
+  const uint64_t event_ms = getMilliSeconds();
+  pushEvent(std::make_unique<GHOST_EventCursor>(event_ms,
+                                                GHOST_kEventCursorMove,
+                                                window,
+                                                touch_cursor_x_,
+                                                touch_cursor_y_,
+                                                GHOST_TABLET_DATA_NONE,
+                                                false,
+                                                touch_cursor_x_,
+                                                touch_cursor_y_,
+                                                true));
+  /* A complete click, so lifting the finger doesn't activate an item of the menu it opened. */
+  for (const GHOST_TEventType type : {GHOST_kEventButtonDown, GHOST_kEventButtonUp}) {
+    pushEvent(std::make_unique<GHOST_EventButton>(event_ms,
+                                                  type,
+                                                  window,
+                                                  GHOST_kButtonMaskRight,
+                                                  GHOST_TABLET_DATA_NONE,
+                                                  true,
+                                                  false,
+                                                  touch_cursor_x_,
+                                                  touch_cursor_y_));
+  }
+  touch_gesture_mode_ = TouchGestureMode::Suppressed;
+  return true;
 }
 #endif
 
@@ -1498,6 +1559,12 @@ bool GHOST_SystemSDL::processEvents(bool waitForEvent)
       processEvent(&sdl_event);
       anyProcessed = true;
     }
+#ifdef __ANDROID__
+    /* A finger held still sends no events, so this is checked every time. */
+    if (processTouchLongPress()) {
+      anyProcessed = true;
+    }
+#endif
 
     if (generateWindowExposeEvents()) {
       anyProcessed = true;

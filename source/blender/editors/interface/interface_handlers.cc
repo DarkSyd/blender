@@ -3981,7 +3981,16 @@ static void textedit_begin(bContext *C, Button *but, HandleButtonData *data)
    * well would cover the field twice and leave two of them typing into it. Closing it hands
    * typing back, and the next field opened brings the platform keyboard up as before. */
   if (!WM_virtual_keyboard_is_open(win)) {
-    ghost_system->popupOnScreenKeyboard(static_cast<GHOST_IWindow *>(win->runtime->ghostwin));
+    const bool has_platform_keyboard =
+        ghost_system->popupOnScreenKeyboard(
+            static_cast<GHOST_IWindow *>(win->runtime->ghostwin)) == GHOST_kSuccess;
+#ifdef __ANDROID__
+    if (!has_platform_keyboard && win->runtime->cursor_is_touch) {
+      WM_virtual_keyboard_text_edit_open(CTX_wm_manager(C), win, &text_edit.edit_string);
+    }
+#else
+    UNUSED_VARS(has_platform_keyboard);
+#endif
   }
 
 #ifdef WITH_INPUT_IME
@@ -4054,7 +4063,7 @@ static void textedit_end(bContext *C, Button *but, HandleButtonData *data)
 
   ghost_system->hideOnScreenKeyboard(static_cast<GHOST_IWindow *>(win->runtime->ghostwin));
 
-  WM_virtual_keyboard_text_edit_end(win);
+  WM_virtual_keyboard_text_edit_end(CTX_wm_manager(C), win);
 
   /* Free text undo history text blocks. */
   textedit_undo_stack_destroy(text_edit.undo_stack_text);

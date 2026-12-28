@@ -94,6 +94,8 @@ class GHOST_SystemSDL : public GHOST_System {
 
 #ifdef __ANDROID__
   void processTouchEvent(const SDL_TouchFingerEvent &sdl_sub_evt);
+  /** Turn a finger that is held still into a right-click. Returns true when it did. */
+  bool processTouchLongPress();
 
   struct TouchPoint {
     SDL_TouchID touch_id;
@@ -125,6 +127,7 @@ class GHOST_SystemSDL : public GHOST_System {
   std::vector<TouchPoint> active_touches_;
   TouchGestureMode touch_gesture_mode_ = TouchGestureMode::None;
   SDL_WindowID primary_touch_window_id_ = 0;
+  uint64_t touch_down_time_ms_ = 0;
   uint64_t multi_finger_tap_start_time_ms_ = 0;
   uint8_t multi_finger_tap_count_ = 0;
   float touch_start_x_ = 0.0f;
@@ -133,6 +136,8 @@ class GHOST_SystemSDL : public GHOST_System {
   float touch_previous_y_ = 0.0f;
   float touch_previous_distance_ = 0.0f;
   float touch_previous_angle_ = 0.0f;
+  /** The fingers have turned far enough to be twisting, rather than just panning or pinching. */
+  bool touch_is_twisting_ = false;
   int32_t touch_cursor_x_ = 0;
   int32_t touch_cursor_y_ = 0;
   /** Use the last touch position until mouse or pen input updates the cursor. */

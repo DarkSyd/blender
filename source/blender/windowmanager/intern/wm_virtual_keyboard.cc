@@ -389,6 +389,8 @@ static const float VK_MIN_HEIGHT = 150.0f;
 
 struct VirtualKeyboard {
   bool open = false;
+  /** Opened by a text field rather than by the user, and closed along with it. */
+  bool opened_for_text = false;
   wmWindow *win = nullptr;
   void *draw_handle = nullptr;
 
@@ -1311,6 +1313,7 @@ static void vk_close(wmWindowManager *wm, wmWindow *win)
     vk.draw_handle = nullptr;
   }
   vk.open = false;
+  vk.opened_for_text = false;
   vk.win = nullptr;
   /* Caps holds for as long as the keyboard is up, and no longer: coming back to a keyboard that
    * types capitals because of a tap from an earlier session would be a puzzle with no clue on
@@ -1346,6 +1349,7 @@ static void vk_open(wmWindowManager *wm, wmWindow *win)
   vk.pressed = -1;
   vk.moving = false;
   copy_v2_v2_int(vk.pinned, win->runtime->eventstate->xy);
+  copy_v2_v2_int(vk.cursor, win->runtime->eventstate->xy);
   vk_build_layout(vk, win);
   vk.draw_handle = WM_draw_cb_activate(win, vk_draw_cb, nullptr);
   vk_tag_redraw(win);
@@ -1359,9 +1363,23 @@ void WM_virtual_keyboard_text_edit_begin(const wmWindow *win, const char *const 
   }
 }
 
-void WM_virtual_keyboard_text_edit_end(const wmWindow *win)
+void WM_virtual_keyboard_text_edit_open(wmWindowManager *wm,
+                                        wmWindow *win,
+                                        const char *const *string)
 {
-  if (g_vk.text_edit != nullptr && g_vk.win == win) {
+  if (!g_vk.open) {
+    vk_open(wm, win);
+    g_vk.opened_for_text = true;
+  }
+  WM_virtual_keyboard_text_edit_begin(win, string);
+}
+
+void WM_virtual_keyboard_text_edit_end(wmWindowManager *wm, wmWindow *win)
+{
+  if (g_vk.open && g_vk.win == win && g_vk.opened_for_text) {
+    vk_close(wm, win);
+  }
+  else if (g_vk.text_edit != nullptr && g_vk.win == win) {
     g_vk.text_edit = nullptr;
     vk_tag_redraw(g_vk.win);
   }
