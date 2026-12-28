@@ -296,6 +296,8 @@ class GHOST_ContextVK : public GHOST_Context {
   VkExtent2D render_extent_min_;
   VkSurfaceFormatKHR surface_format_;
   bool use_hdr_swapchain_;
+  /** The native window behind #surface_ is gone, the surface must be recreated. */
+  bool surface_lost_ = false;
 
   std::optional<uint32_t> acquired_swapchain_image_index_;
 
@@ -311,6 +313,8 @@ class GHOST_ContextVK : public GHOST_Context {
   GHOST_TSuccess recreateSwapchain(bool use_hdr_swapchain);
   GHOST_TSuccess initializeFrameData();
   GHOST_TSuccess destroySwapchain();
+  /** Stop using the swapchain, it is destroyed once the GPU has finished with it. */
+  void retireSwapchain();
 
   VkFence getFence();
   void setPresentFence(VkSwapchainKHR swapchain, VkFence fence);

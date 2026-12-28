@@ -1099,6 +1099,15 @@ GHOST_TSuccess GHOST_ContextVK::swapBufferAcquire()
   GHOST_DeviceVK &device_vk = vulkan_instance->device.value();
   VkDevice vk_device = device_vk.vk_device;
 
+#ifdef WITH_GHOST_SDL
+  /* The native window was replaced or destroyed (e.g. a foldable moved the app to its other
+   * display). No swapchain can be created for the old surface anymore. When the new window isn't
+   * available yet this fails, and is attempted again for the next frame. */
+  if (surface_lost_) {
+    recreateSurface();
+  }
+#endif
+
   /* This method is called after all the draw calls in the application, and it signals that
    * we are ready to both (1) submit commands for those draw calls to the device and
    * (2) begin building the next frame. It is assumed as an invariant that the submission fence
@@ -1166,8 +1175,8 @@ GHOST_TSuccess GHOST_ContextVK::swapBufferAcquire()
   }
   /* there is no valid swapchain when the previous window was minimized. User can have maximized
    * the window so we need to check if the swapchain has to be created. */
-  if (swapchain_ == VK_NULL_HANDLE) {
-    recreateSwapchain(use_hdr_swapchain);
+  if (swapchain_ == VK_NULL_HANDLE && recreateSwapchain(use_hdr_swapchain) == GHOST_kFailure) {
+    surface_lost_ = true;
   }
 
   /* Acquire next image, swapchain can be (or become) invalid when minimizing window. */
@@ -1177,9 +1186,9 @@ GHOST_TSuccess GHOST_ContextVK::swapBufferAcquire()
      * swapchain image. Other do it when calling vkQueuePresent. */
     /* Not SUBOPTIMAL: that image is acquired and usable, so re-acquiring would leak it.
      * Requesting an IDENTITY preTransform on a rotated display makes it permanent. */
-    VkResult acquire_result = VK_ERROR_OUT_OF_DATE_KHR;
-    while (swapchain_ != VK_NULL_HANDLE && acquire_result == VK_ERROR_OUT_OF_DATE_KHR) {
-      acquire_result = device_vk.functions.vkAcquireNextImageKHR(
+    const int max_recreate_attempts = 3;
+    for (int attempt = 0; swapchain_ != VK_NULL_HANDLE; attempt++) {
+      const VkResult acquire_result = device_vk.functions.vkAcquireNextImageKHR(
           vk_device,
           swapchain_,
           UINT64_MAX,
@@ -1188,9 +1197,22 @@ GHOST_TSuccess GHOST_ContextVK::swapBufferAcquire()
           frame_data_[render_frame_].acquire_semaphore,
           VK_NULL_HANDLE,
           &image_index);
-      if (acquire_result == VK_ERROR_OUT_OF_DATE_KHR) {
-        recreateSwapchain(use_hdr_swapchain);
+      if (ELEM(acquire_result, VK_SUCCESS, VK_SUBOPTIMAL_KHR)) {
+        break;
       }
+      if (acquire_result == VK_ERROR_OUT_OF_DATE_KHR && attempt < max_recreate_attempts &&
+          recreateSwapchain(use_hdr_swapchain) == GHOST_kSuccess)
+      {
+        continue;
+      }
+      /* No image was acquired, so the acquire semaphore will never be signaled. Drawing would make
+       * the GPU wait for it forever. Skip presenting this frame as if the window is minimized. */
+      CLOG_WARN(&LOG,
+                "Vulkan: unable to acquire swap-chain image : %s",
+                blender::gpu::to_string(acquire_result));
+      /* An out of date swapchain that can't be recreated also means that the surface is unusable. */
+      surface_lost_ = true;
+      retireSwapchain();
     }
   }
 
@@ -1331,6 +1353,13 @@ GHOST_TSuccess GHOST_ContextVK::swapBufferRelease()
     return GHOST_kSuccess;
   }
 #endif
+  if (present_result == VK_ERROR_SURFACE_LOST_KHR) {
+    /* Recreate the surface before acquiring the next frame. */
+    CLOG_WARN(&LOG, "Vulkan: surface lost when presenting swap-chain image");
+    surface_lost_ = true;
+    retireSwapchain();
+    return GHOST_kSuccess;
+  }
   if (ELEM(present_result, VK_ERROR_OUT_OF_DATE_KHR, VK_SUBOPTIMAL_KHR)) {
     recreateSwapchain(use_hdr_swapchain);
     return GHOST_kSuccess;
@@ -1890,6 +1919,22 @@ GHOST_TSuccess GHOST_ContextVK::recreateSwapchain(bool use_hdr_swapchain)
   return GHOST_kSuccess;
 }
 
+void GHOST_ContextVK::retireSwapchain()
+{
+  GHOST_FrameDiscard &discard_pile = frame_data_[render_frame_].discard_pile;
+  for (GHOST_SwapchainImage &swapchain_image : swapchain_images_) {
+    swapchain_image.vk_image = VK_NULL_HANDLE;
+    if (swapchain_image.present_semaphore != VK_NULL_HANDLE) {
+      discard_pile.semaphores.push_back(swapchain_image.present_semaphore);
+      swapchain_image.present_semaphore = VK_NULL_HANDLE;
+    }
+  }
+  if (swapchain_ != VK_NULL_HANDLE) {
+    discard_pile.swapchains.push_back(swapchain_);
+    swapchain_ = VK_NULL_HANDLE;
+  }
+}
+
 void GHOST_ContextVK::destroySwapchainPresentFences(VkSwapchainKHR swapchain)
 {
   GHOST_DeviceVK &device_vk = vulkan_instance.value().device.value();
@@ -1949,8 +1994,10 @@ GHOST_TSuccess GHOST_ContextVK::recreateSurface()
 
   if (!SDL_Vulkan_CreateSurface(sdl_window_, instance_vk.vk_instance, nullptr, &surface_)) {
     CLOG_ERROR(&LOG, "SDL_Vulkan_CreateSurface failed: %s", SDL_GetError());
+    surface_lost_ = true;
     return GHOST_kFailure;
   }
+  surface_lost_ = false;
 
   const bool use_hdr_swapchain = hdr_info_ &&
                                  (hdr_info_->wide_gamut_enabled || hdr_info_->hdr_enabled) &&
