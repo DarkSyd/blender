@@ -15,6 +15,7 @@
 #  include "GHOST_ContextVK.hh"
 #endif
 
+#include <algorithm>
 #include <cassert>
 #include <cstdlib>
 
@@ -698,7 +699,14 @@ uint16_t GHOST_WindowSDL::getDPIHint()
     const int v = value ? atoi(value) : 1;
     return (v >= 1 && v <= 4) ? v : 1;
   }();
-  return uint16_t(240 / divisor);
+  /* Larger controls on a small screen, such as the cover screen of a folding phone (1080 pixels on
+   * its short side, against 2256 for the screen inside). Read again on every size change.
+   * See `bl_android_compact_layout.py` for the matching layout. */
+  int width = 0, height = 0;
+  SDL_GetWindowSize(sdl_win_, &width, &height);
+  const int short_side = std::min(width, height) * divisor;
+  const bool is_small = short_side > 0 && short_side < 1400;
+  return uint16_t((is_small ? 300 : 240) / divisor);
 #endif
 
   SDL_DisplayID display_id = SDL_GetDisplayForWindow(sdl_win_);
