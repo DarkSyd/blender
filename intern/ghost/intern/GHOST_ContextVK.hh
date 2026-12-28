@@ -315,6 +315,10 @@ class GHOST_ContextVK : public GHOST_Context {
   GHOST_TSuccess destroySwapchain();
   /** Stop using the swapchain, it is destroyed once the GPU has finished with it. */
   void retireSwapchain();
+#ifdef WITH_GHOST_SDL
+  /** Create #surface_ for the current window. Fails when there is none, which is normal on Android. */
+  bool createSDLSurface();
+#endif
 
   VkFence getFence();
   void setPresentFence(VkSwapchainKHR swapchain, VkFence fence);

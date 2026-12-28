@@ -160,6 +160,12 @@ elseif(WITH_GHOST_SDL)
   list(APPEND LIB
     bf::dependencies::optional::sdl
   )
+  if(ANDROID)
+    # For `ANativeWindow`.
+    list(APPEND LIB
+      android
+    )
+  endif()
 elseif(APPLE AND NOT WITH_GHOST_X11)
   list(APPEND SRC
     intern/GHOST_SystemCocoa.mm

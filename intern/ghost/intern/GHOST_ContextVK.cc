@@ -31,6 +31,11 @@
 
 #ifdef WITH_GHOST_SDL
 #  include <SDL3/SDL_vulkan.h>
+#  ifdef __ANDROID__
+#    include <SDL3/SDL_system.h>
+#    include <android/native_window_jni.h>
+#    include <jni.h>
+#  endif
 #endif
 
 #include "GHOST_ContextVK.hh"
@@ -1975,6 +1980,68 @@ GHOST_TSuccess GHOST_ContextVK::destroySwapchain()
 }
 
 #ifdef WITH_GHOST_SDL
+#  ifdef __ANDROID__
+/**
+ * The window to draw to, or null while the app has none (it's covered, or moving to the other
+ * display of a foldable). The caller must release it.
+ */
+static ANativeWindow *acquire_native_window()
+{
+  JNIEnv *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+  jobject activity = env ? static_cast<jobject>(SDL_GetAndroidActivity()) : nullptr;
+  if (activity == nullptr) {
+    return nullptr;
+  }
+  ANativeWindow *native_window = nullptr;
+  jclass activity_class = env->GetObjectClass(activity);
+  jmethodID method = env->GetStaticMethodID(
+      activity_class, "getNativeSurface", "()Landroid/view/Surface;");
+  jobject surface = method ? env->CallStaticObjectMethod(activity_class, method) : nullptr;
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+  }
+  else if (surface) {
+    native_window = ANativeWindow_fromSurface(env, surface);
+  }
+  env->DeleteLocalRef(surface);
+  env->DeleteLocalRef(activity_class);
+  env->DeleteLocalRef(activity);
+  return native_window;
+}
+#  endif
+
+bool GHOST_ContextVK::createSDLSurface()
+{
+  VkInstance vk_instance = vulkan_instance->vk_instance;
+#  ifdef __ANDROID__
+  /* Not using SDL_Vulkan_CreateSurface(): Android destroys the window from another thread, SDL then
+   * passes a null window on to the Vulkan loader, which crashes. Holding a reference keeps the
+   * window valid, creating a surface for a window that is destroyed meanwhile returns an error. */
+  ANativeWindow *native_window = acquire_native_window();
+  if (native_window == nullptr) {
+    CLOG_INFO(&LOG, "No window to create a surface for");
+    return false;
+  }
+  VkAndroidSurfaceCreateInfoKHR info = {};
+  info.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
+  info.window = native_window;
+  const VkResult result = volk::vkCreateAndroidSurfaceKHR(vk_instance, &info, nullptr, &surface_);
+  ANativeWindow_release(native_window);
+  if (result != VK_SUCCESS) {
+    CLOG_WARN(&LOG, "Unable to create a surface: %s", blender::gpu::to_string(result));
+    surface_ = VK_NULL_HANDLE;
+    return false;
+  }
+  return true;
+#  else
+  if (!SDL_Vulkan_CreateSurface(sdl_window_, vk_instance, nullptr, &surface_)) {
+    CLOG_ERROR(&LOG, "SDL_Vulkan_CreateSurface failed: %s", SDL_GetError());
+    return false;
+  }
+  return true;
+#  endif
+}
+
 GHOST_TSuccess GHOST_ContextVK::recreateSurface()
 {
   GHOST_InstanceVK &instance_vk = vulkan_instance.value();
@@ -1992,12 +2059,10 @@ GHOST_TSuccess GHOST_ContextVK::recreateSurface()
   frame_data_.resize(2);
   render_frame_ = 0;
 
-  if (!SDL_Vulkan_CreateSurface(sdl_window_, instance_vk.vk_instance, nullptr, &surface_)) {
-    CLOG_ERROR(&LOG, "SDL_Vulkan_CreateSurface failed: %s", SDL_GetError());
-    surface_lost_ = true;
+  surface_lost_ = !createSDLSurface();
+  if (surface_lost_) {
     return GHOST_kFailure;
   }
-  surface_lost_ = false;
 
   const bool use_hdr_swapchain = hdr_info_ &&
                                  (hdr_info_->wide_gamut_enabled || hdr_info_->hdr_enabled) &&
@@ -2141,9 +2206,13 @@ GHOST_TSuccess GHOST_ContextVK::initializeDrawingContext()
   /* Initialize VkSurface */
   if (use_window_surface) {
 #if defined(WITH_GHOST_SDL)
-    if (!SDL_Vulkan_CreateSurface(sdl_window_, instance_vk.vk_instance, nullptr, &surface_)) {
-      CLOG_ERROR(&LOG, "SDL_Vulkan_CreateSurface failed: %s", SDL_GetError());
+    if (!createSDLSurface()) {
+#  ifdef __ANDROID__
+      /* The app was covered while starting. Continue without, #swapBufferAcquire creates it. */
+      surface_lost_ = true;
+#  else
       return GHOST_kFailure;
+#  endif
     }
 #elif defined(_WIN32)
     VkWin32SurfaceCreateInfoKHR surface_create_info = {};

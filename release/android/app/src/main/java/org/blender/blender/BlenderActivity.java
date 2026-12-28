@@ -28,6 +28,8 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLSurface;
@@ -418,19 +420,71 @@ public class BlenderActivity extends SDLActivity {
         }
 
         super.onCreate(savedInstanceState);
-        requestAllFilesAccessIfNeeded();
+        /* With a saved state this activity is being restored, possibly on return from the settings. */
+        if (savedInstanceState != null || !requestAllFilesAccessIfNeeded()) {
+            startAllowed.countDown();
+        }
     }
 
-    private void requestAllFilesAccessIfNeeded() {
-        if (Environment.isExternalStorageManager()) {
+    /* Released once the all-files access settings are closed. They cover the whole screen, so Blender
+     * would lose its window while starting, and would not have access to the files yet. */
+    private final CountDownLatch startAllowed = new CountDownLatch(1);
+    private volatile boolean coveredBySettings = false;
+    private volatile boolean destroyed = false;
+
+    /* Runs Blender, on SDL's thread. */
+    @Override
+    protected void main() {
+        try {
+            /* The settings may also open beside this activity or not at all, don't wait for those. */
+            if (!startAllowed.await(3, TimeUnit.SECONDS) && coveredBySettings) {
+                startAllowed.await();
+            }
+        }
+        catch (InterruptedException e) {
             return;
+        }
+        if (!destroyed) {
+            super.main();
+        }
+    }
+
+    /* Not using an activity result: with the `singleInstance` launch mode the settings open in their
+     * own task, for which Android may report a result immediately. */
+    @Override
+    protected void onPause() {
+        coveredBySettings = startAllowed.getCount() > 0;
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (coveredBySettings) {
+            startAllowed.countDown();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        destroyed = true;
+        startAllowed.countDown();
+        super.onDestroy();
+    }
+
+    /* Returns true when the settings are being opened. */
+    private boolean requestAllFilesAccessIfNeeded() {
+        if (Environment.isExternalStorageManager()) {
+            return false;
         }
         try {
             startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                                      Uri.parse("package:" + getPackageName())));
+            return true;
         }
         catch (Exception e) {
             Log.w(LOG_TAG, "Failed to open the all-files access settings", e);
+            return false;
         }
     }
 }

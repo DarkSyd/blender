@@ -115,16 +115,11 @@ class WM_OT_android_send_model(Operator):
         return {'FINISHED'}
 
 
-def draw_export(self, _context):
-    self.layout.operator(WM_OT_android_send_model.bl_idname)
-
-
 def register():
     # CPython's marker for an Android build.
     if not hasattr(sys, "getandroidapilevel"):
         return
     bpy.utils.register_class(WM_OT_android_send_model)
-    bpy.types.TOPBAR_MT_file_export.append(draw_export)
     bpy.app.timers.register(poll_inbox, first_interval=POLL_SECONDS, persistent=True)
 
 
@@ -134,5 +129,4 @@ def unregister():
         return
     if bpy.app.timers.is_registered(poll_inbox):
         bpy.app.timers.unregister(poll_inbox)
-    bpy.types.TOPBAR_MT_file_export.remove(draw_export)
     bpy.utils.unregister_class(WM_OT_android_send_model)

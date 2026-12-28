@@ -513,6 +513,11 @@ class TOPBAR_MT_file_export(Menu):
                 translate=False,
             )
 
+        # Only registered on Android, see `bl_android_model_exchange.py`.
+        if hasattr(bpy.types, "WM_OT_android_send_model"):
+            self.layout.separator()
+            self.layout.operator("wm.android_send_model")
+
 
 class TOPBAR_MT_file_external_data(Menu):
     bl_label = "External Data"
