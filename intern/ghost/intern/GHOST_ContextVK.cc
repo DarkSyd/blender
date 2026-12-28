@@ -2017,6 +2017,13 @@ bool GHOST_ContextVK::createSDLSurface()
   /* Not using SDL_Vulkan_CreateSurface(): Android destroys the window from another thread, SDL then
    * passes a null window on to the Vulkan loader, which crashes. Holding a reference keeps the
    * window valid, creating a surface for a window that is destroyed meanwhile returns an error. */
+  /* Loaded here, volk isn't built with the platform specific entry points. */
+  auto create_surface = reinterpret_cast<PFN_vkCreateAndroidSurfaceKHR>(
+      volk::vkGetInstanceProcAddr(vk_instance, "vkCreateAndroidSurfaceKHR"));
+  if (create_surface == nullptr) {
+    CLOG_ERROR(&LOG, "vkCreateAndroidSurfaceKHR is not available");
+    return false;
+  }
   ANativeWindow *native_window = acquire_native_window();
   if (native_window == nullptr) {
     CLOG_INFO(&LOG, "No window to create a surface for");
@@ -2025,7 +2032,7 @@ bool GHOST_ContextVK::createSDLSurface()
   VkAndroidSurfaceCreateInfoKHR info = {};
   info.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
   info.window = native_window;
-  const VkResult result = volk::vkCreateAndroidSurfaceKHR(vk_instance, &info, nullptr, &surface_);
+  const VkResult result = create_surface(vk_instance, &info, nullptr, &surface_);
   ANativeWindow_release(native_window);
   if (result != VK_SUCCESS) {
     CLOG_WARN(&LOG, "Unable to create a surface: %s", blender::gpu::to_string(result));
